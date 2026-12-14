@@ -1,6 +1,5 @@
-# Android build for PDTechno SMS Gateway. Manual trigger only.
-# Order: unit tests -> lint -> debug APK. Test and lint reports and the APK are uploaded even when a step fails.
-# The job FAILS when any step fails. An APK artifact is published only when unit tests AND assembleDebug succeeded.
+
+# Android build for PDTechno SMS Gateway.
 name: Android build
 
 on:
@@ -27,48 +26,46 @@ jobs:
           cache: gradle
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
-      - name: Install SDK packages and accept licences
+      - name: Install Android SDK packages
         run: |
           set -euo pipefail
           (yes || true) | sdkmanager --licenses
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Make Gradle wrapper executable and print version
+      - name: Make Gradle wrapper executable
         run: |
           set -euo pipefail
-          chmod +x gradlew
+          chmod +x ./gradlew
+          test -x ./gradlew
           ./gradlew --version
 
-      - name: Unit tests (testDebugUnitTest)
+      - name: Unit tests
         id: unit_tests
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Lint (lintDebug)
+      - name: Lint
         id: lint
-        if: always()
         run: ./gradlew lintDebug --no-daemon --stacktrace
 
-      - name: Build debug APK (assembleDebug)
+      - name: Build debug APK
         id: assemble
-        if: always()
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Verify APK package, version and signature
+      - name: Verify APK
         id: verify
-        if: steps.unit_tests.outcome == 'success' && steps.assemble.outcome == 'success'
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
-          ls -l "$APK"
+          ls -lh "$APK"
           BT="$ANDROID_HOME/build-tools/35.0.0"
           "$BT/aapt2" dump badging "$APK" | head -n 4
           "$BT/apksigner" verify --verbose "$APK"
 
       - name: Upload debug APK
-        if: steps.unit_tests.outcome == 'success' && steps.assemble.outcome == 'success'
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: PDTechno-SMS-Gateway-debug-apk
@@ -94,14 +91,8 @@ jobs:
             echo "## Android build result"
             echo "| Step | Outcome |"
             echo "|---|---|"
-            echo "| Unit tests (testDebugUnitTest) | ${{ steps.unit_tests.outcome || 'not run' }} |"
-            echo "| Lint (lintDebug) | ${{ steps.lint.outcome || 'not run' }} |"
-            echo "| Debug APK (assembleDebug) | ${{ steps.assemble.outcome || 'not run' }} |"
+            echo "| Unit tests | ${{ steps.unit_tests.outcome || 'not run' }} |"
+            echo "| Lint | ${{ steps.lint.outcome || 'not run' }} |"
+            echo "| APK build | ${{ steps.assemble.outcome || 'not run' }} |"
             echo "| APK verification | ${{ steps.verify.outcome || 'not run' }} |"
-            echo ""
-            if [ "${{ steps.unit_tests.outcome }}" = "success" ] && [ "${{ steps.assemble.outcome }}" = "success" ]; then
-              echo "APK artifact: PDTechno-SMS-Gateway-debug-apk"
-            else
-              echo "**No APK artifact was published.** Either unit tests or the APK build failed. Check the failing step log."
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
