@@ -2,11 +2,10 @@ services:
   - type: web
     name: maygam-sms-gateway
     runtime: node
-    plan: starter
+    plan: free
     rootDir: backend/server
     buildCommand: npm --prefix ../../admin-web ci --include=dev && npm --prefix ../../admin-web run build && npm ci --include=dev && npm run build
-    preDeployCommand: npx prisma migrate deploy
-    startCommand: npm start
+    startCommand: npm run start:migrate
     healthCheckPath: /api/v1/ready
     autoDeploy: false
     envVars:
@@ -47,6 +46,6 @@ services:
 
 databases:
   - name: maygam-sms-gateway-db
-    plan: basic-256mb
+    plan: free
     databaseName: maygam_sms_gateway
     user: sms_gateway_user

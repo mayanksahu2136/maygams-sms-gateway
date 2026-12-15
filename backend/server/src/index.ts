@@ -4,6 +4,7 @@ import { initDatabase, prisma } from './services/db.service.js';
 import {
   startSmsGatewaySweeper,
   stopSmsGatewaySweeper,
+  sweepSmsJobs,
   waitForPendingWebhooks
 } from './modules/sms-gateway/sms-gateway.service.js';
 
@@ -20,6 +21,13 @@ async function startServer() {
         `================================================================================\x1b[0m\n`
     );
     process.exit(1);
+  }
+
+  if (isPostgres) {
+    // Immediately reconcile any leases or job expiries that elapsed while a Free instance slept
+    void sweepSmsJobs().catch((err) => {
+      console.error('[SMS Gateway Startup Sweep Error]', err?.message || 'Sweep failed');
+    });
   }
 
   startSmsGatewaySweeper();

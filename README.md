@@ -62,4 +62,6 @@ cd ../android/maygam-sms-gateway
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug
 ```
 
+> **Render Free Tier Mode (\$0/month):** [`render.yaml`](render.yaml) is configured exclusively with `plan: free` for both Web Service and PostgreSQL (`startCommand: npm run start:migrate`). See [`backend/server/RENDER_DEPLOYMENT.md`](backend/server/RENDER_DEPLOYMENT.md) for 15-minute sleep / cold-start behavior and 30-day PostgreSQL export commands (`pg_dump`).
+
 > **Production URL Configuration:** Pass `-PMAYGAM_BACKEND_URL=https://<your-verified-maygam-host>/api/v1` (or set `MAYGAM_BACKEND_URL` in environment or gitignored `local.properties`) when building the APK. Unconfigured builds safely display **Backend not configured** and refuse network calls.

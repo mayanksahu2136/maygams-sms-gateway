@@ -46,35 +46,52 @@ export async function initDatabase(): Promise<boolean> {
     return false;
   }
 
-  try {
-    await prisma.$connect();
-    await prisma.$queryRaw`SELECT 1`;
-    isPostgresConnected = true;
-    console.log('[Database] Connected successfully to PostgreSQL via Prisma.');
+  const maxConnectAttempts = env.NODE_ENV === 'test' ? 1 : 5;
+  let lastError: any = null;
 
-    const shouldSeedInitialAdmin =
-      env.NODE_ENV !== 'production' || Boolean(process.env.ADMIN_INITIAL_PASSWORD?.trim());
-    if (shouldSeedInitialAdmin) {
-      const adminCount = await prisma.adminUser.count();
-      if (adminCount === 0) {
-        const passwordHash = await hashPassword(env.ADMIN_INITIAL_PASSWORD);
-        await prisma.adminUser.create({
-          data: {
-            email: env.ADMIN_EMAIL,
-            passwordHash,
-            name: 'Maygam SMS Gateway Administrator',
-            role: 'OWNER',
-            mustChangePassword: true
-          }
-        });
-        console.log(
-          `[Database Seed] Default Admin created (${env.ADMIN_EMAIL}) with mustChangePassword: true.`
+  for (let attempt = 1; attempt <= maxConnectAttempts; attempt++) {
+    try {
+      await prisma.$connect();
+      await prisma.$queryRaw`SELECT 1`;
+      isPostgresConnected = true;
+      console.log('[Database] Connected successfully to PostgreSQL via Prisma.');
+
+      const shouldSeedInitialAdmin =
+        env.NODE_ENV !== 'production' || Boolean(process.env.ADMIN_INITIAL_PASSWORD?.trim());
+      if (shouldSeedInitialAdmin) {
+        const adminCount = await prisma.adminUser.count();
+        if (adminCount === 0) {
+          const passwordHash = await hashPassword(env.ADMIN_INITIAL_PASSWORD);
+          await prisma.adminUser.create({
+            data: {
+              email: env.ADMIN_EMAIL,
+              passwordHash,
+              name: 'Maygam SMS Gateway Administrator',
+              role: 'OWNER',
+              mustChangePassword: true
+            }
+          });
+          console.log(
+            `[Database Seed] Default Admin created (${env.ADMIN_EMAIL}) with mustChangePassword: true.`
+          );
+        }
+      }
+
+      return true;
+    } catch (err: any) {
+      lastError = err;
+      if (attempt < maxConnectAttempts) {
+        const delayMs = attempt * 2000;
+        console.warn(
+          `[Database] Connection attempt ${attempt}/${maxConnectAttempts} failed during startup; retrying in ${delayMs}ms...`
         );
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
     }
+  }
 
-    return true;
-  } catch (err: any) {
+  {
+    const err = lastError;
     isPostgresConnected = false;
     const canUseMemory =
       env.ALLOW_MEMORY_DB && (env.NODE_ENV === 'development' || env.NODE_ENV === 'test');
