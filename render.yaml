@@ -1,0 +1,52 @@
+services:
+  - type: web
+    name: maygam-sms-gateway
+    runtime: node
+    plan: starter
+    rootDir: backend/server
+    buildCommand: npm --prefix ../../admin-web ci --include=dev && npm --prefix ../../admin-web run build && npm ci --include=dev && npm run build
+    preDeployCommand: npx prisma migrate deploy
+    startCommand: npm start
+    healthCheckPath: /api/v1/ready
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ENABLE_PLATFORM_ROUTES
+        value: "false"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ALLOW_MEMORY_DB
+        value: "false"
+      - key: ALLOW_BEARER_AUTH
+        value: "true"
+      - key: SMS_GATEWAY_SWEEP_INTERVAL_MS
+        value: "30000"
+      - key: SMS_GATEWAY_LEASE_SECONDS
+        value: "90"
+      - key: SMS_GATEWAY_DEFAULT_TTL_SECONDS
+        value: "300"
+      - key: SMS_GATEWAY_MAX_TTL_SECONDS
+        value: "3600"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: maygam-sms-gateway-db
+          property: connectionString
+      - key: SMS_GATEWAY_ENCRYPTION_KEY
+        sync: false
+      - key: SMS_GATEWAY_WEBHOOK_SECRET
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_INITIAL_PASSWORD
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+
+databases:
+  - name: maygam-sms-gateway-db
+    plan: basic-256mb
+    databaseName: maygam_sms_gateway
+    user: sms_gateway_user

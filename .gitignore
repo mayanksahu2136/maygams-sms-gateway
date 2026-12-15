@@ -1,0 +1,43 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+local.properties
+
+# Dependencies & build outputs
+node_modules/
+dist/
+.gradle/
+build/
+.kotlin/
+app/build/
+backend/server/dist/
+backend/server/node_modules/
+backend/server/public/
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local uploads, logs & generated/review files
+uploads/
+backend/uploads/
+migration-review.txt
+backend/server/migration-review.txt
+*.log
+
+# Keystores, certificates, keys & packaged APKs
+*.jks
+*.keystore
+*.pem
+*.p12
+*.key
+*.apk
+*.aab
+
+# Legacy PDTechno files & website admin UI overlay (preserved locally, excluded from Maygam repository)
+.pdtechno-legacy-archive/
+admin-ui-overlay/
+/admin-ui-overlay

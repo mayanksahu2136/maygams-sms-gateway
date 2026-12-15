@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+uploads/
+*.log
+prisma/*.db
+prisma/*.db-journal
+
+# Compiled TypeScript outputs in src or prisma (run via tsx only)
+src/**/*.js
+src/**/*.js.map
+src/**/*.d.ts
+prisma/*.js
+prisma/*.js.map
+prisma/*.d.ts
+prisma/seed.js
+prisma/seed.d.ts
+prisma/seed.js.map
+
+.DS_Store
+

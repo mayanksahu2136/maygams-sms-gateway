@@ -1,94 +1,48 @@
-# Test report — Stage 1.1 final safety patch
+# Maygam SMS Gateway — Consolidated Audit & Verification Report
 
-Legend: **RAN** = executed in this environment and passed. **STATIC** = inspected or scripted, not executed.
-**NOT RUN** = could not be executed here and must be run on your machine.
+Date: 2026-12-16
 
-## Summary
+## 1. Architecture Summary
 
-| Area | Status | Result |
-|---|---|---|
-| Pure Kotlin safety logic (`core/`), 14 test classes | **RAN** | **84 passed, 0 failed** |
-| Gradle unit tests (`./gradlew testDebugUnitTest`) | **NOT RUN** | Gradle distribution, Google Maven and Maven Central unreachable from the build sandbox |
-| Android compilation (`./gradlew assembleDebug`) | **NOT RUN** | No Android SDK in the sandbox; no APK was built |
-| Internal import resolution | **STATIC** | 0 unresolved imports across 30+ Kotlin files |
-| Missing project-symbol imports | **STATIC** | 0 real cases (3 hits were names inside KDoc comments) |
-| Logging calls in app code | **STATIC** | none (`Log.`, `println`, `printStackTrace`) |
-| Routes and reason codes vs API_CONTRACT.md | **STATIC** (scripted) | all routes and codes documented; `BackendPolicy` codes are local-only and documented as such |
-| Secrets in the source tree and ZIP | **STATIC** | no keystores, `google-services.json`, `local.properties`, `.env`, private keys or key-like values |
-| Backend URL fixed, redirects disabled, cleartext off | **STATIC** | confirmed by grep in `GatewayApi.kt` and `AndroidManifest.xml` |
+- **Independent Backend (`backend/server/`)**: Decoupled Node.js + TypeScript + Express + Prisma + PostgreSQL SMS Gateway API, Direct Connect session endpoints, Public REST API (`/api/v1/sms/*`, `/api/v1/devices`, `/api/v1/webhooks`), and integrated Web Admin SPA serving. Legacy PDTechno website files remain archived locally in `.pdtechno-legacy-archive/` and excluded via root `.gitignore`.
+- **Integrated Web Admin Console (`admin-web/`)**: React + TypeScript White & Blue (**Theme B**) SPA featuring Admin Login, Overview, Android Devices & Direct Connect approvals, SMS Messages, SMS Queue, API Clients, Scoped API Keys, Webhooks & Deliveries, Analytics, Audit Logs, Admin Profile, and Runtime Settings.
+- **Android Application (`android/maygam-sms-gateway/`, `com.maygam.smsgateway`)**: Native Kotlin + Jetpack Compose + Material 3 (**Theme B: White + Blue with Navigation Drawer**, `versionCode = 3`, `versionName = "1.1.0"`), Gradle-injected `MAYGAM_BACKEND_URL` pinning (`BackendConfig` / `BackendPolicy`) with explicit **Backend not configured** fallback when unset, Room SQLite persistence, WorkManager periodic heartbeat worker, multi-part `SmsManager` with separate `SENT_TO_MODEM` and `DELIVERED` receipts, write-ahead duplicate prevention (`UNKNOWN` never auto-resent), and 10-state `ConnectivityManager` diagnostics.
 
-## RAN: pure Kotlin tests (84 passed)
+---
 
-Compiled with the real Kotlin compiler 2.0.21 and executed. JUnit 4 could not be downloaded, so a small JUnit-compatible shim
-provided `@Test` and the `Assert` methods used (same semantics). The test sources are the project's real files.
+## 2. Executed Checks & Observed Results
 
-| Class | Tests | New in 1.1 |
-|---|---|---|
-| `SendPolicyTest` | 14 | |
-| `SmsSegmentsTest` | 9 | |
-| `BackendPolicyTest` | 10 | |
-| `PendingQueueTest` | 6 | |
-| `AttemptRecorderTest` | 6 | **yes** |
-| `TestSmsPolicyTest` | 8 | **yes** |
-| `ApiPathsTest` | 5 | **yes** (malformed job IDs) |
-| `SmsValidationTest` | 5 | |
-| `AttemptLogTest` | 4 | |
-| `DailyCounterTest` | 4 | |
-| `ErrorsTest` | 4 | |
-| `BackoffTest` | 3 | |
-| `LoopPolicyTest` | 3 | **yes** |
-| `RedactionTest` | 3 | |
-| **Total** | **84** | 22 new |
+| Component | Command | Exit Code | Observed Result |
+|---|---|---|---|
+| Backend (`backend/server`) | `prisma validate` | `0` | Schema valid |
+| Backend (`backend/server`) | `tsc --noEmit` | `0` | Zero TypeScript errors |
+| Backend (`backend/server`) | `npm run build` | `0` | Prisma Client `v5.22.0` + `dist/` compiled |
+| Backend (`backend/server`) | `prisma migrate deploy` | `0` | All 8 migrations applied cleanly on ephemeral PostgreSQL 18.6 (`127.0.0.1:5441`) |
+| Backend (`backend/server`) | `npm test` | `0` | **15 / 15** test suites passed (`tsx test/sms-gateway.test.ts`) |
+| Admin Panel (`admin-web`) | `npm test` | `0` | **4 / 4** tests passed (`node --test test/format.test.ts`, 0 failed, 0 skipped) |
+| Admin Panel (`admin-web`) | `npm run build` | `0` | `tsc --noEmit` passed; SPA bundled to `backend/server/public/admin/` (`esbuild` local fallback on Windows Application Control `rollup.win32-x64-msvc.node` block) |
+| Android (`android/maygam-sms-gateway`) | `gradle --no-daemon testDebugUnitTest` | `0` | **15 suites / 96 unit tests passed**, 0 failures, 0 errors, 0 skipped |
+| Android (`android/maygam-sms-gateway`) | `gradle --no-daemon lintDebug` | `0` | **0 Errors**, 15 Warnings |
+| Android (`android/maygam-sms-gateway`) | `gradle --no-daemon assembleDebug` | `0` | Debug APK compiled (`18,863,946` bytes, `com.maygam.smsgateway`, `1.1.0`, SHA-256 `b75a64eab9d94eacfbd0a01eaa57771c748cde55cd82f676aebace560a6b15bd`) |
+| Migration Integrity | PowerShell `Get-FileHash` SHA-256 | `0` | All 7 historical migrations + additive `20261216000000_maygam_complete_product` verified intact |
+| Security & Branding Scans | Recursive non-ignored file scans | `0` | Zero exposed credentials/private keys, zero legacy website dependencies, zero placeholder backend hostnames |
 
-### What the new tests prove
+---
 
-- **Atomic attempt record (`AttemptRecorderTest`):** a successful record commits the attempt and the daily counter in one commit;
-  a failed commit leaves both unchanged and surfaces as an exception (so the caller does not send); a duplicate job is refused as
-  UNKNOWN without touching the counter; the daily limit refuses without writing; expiry is checked inside the transaction; the
-  counter rolls over on a new day. *The model store used here follows the same all-or-nothing contract as the DataStore
-  implementation; the DataStore behaviour itself needs an Android instrumentation test (NOT RUN).*
-- **Malformed job IDs (`ApiPathsTest`):** 15 malformed inputs are rejected, including empty, traversal (`../`), slashes, query
-  and fragment characters, percent-encoding, spaces, a trailing newline (`job_1\n`, which a non-anchored check would accept),
-  a 65-character ID, a Cyrillic look-alike, a NUL byte, and an embedded URL. `resultPath` refuses all of them. Safe paths are checked
-  before every request.
-- **Test SMS guard (`TestSmsPolicyTest`):** a second tap inside 60 s is blocked with the remaining wait; the 6th send in a day is
-  blocked; the count resets on a new day; a clock moving backwards does not block forever; corrupted stored state resets to empty.
-- **Loop policy (`LoopPolicyTest`):** unexpected-error backoff stays between 5 s and 5 min for any count (including `Int.MAX_VALUE`);
-  the gateway stops after 10 consecutive unexpected errors.
+## 3. Historical & Additive Migration Verification
 
-## NOT RUN (must be run on your machine)
+- `20261102000000_init` (`536E33F89C40F554`)
+- `20261109085748_sync_current_schema` (`2BAC87A866523641`)
+- `20261109135831_add_customer_password_hash` (`4250487A16BF9748`)
+- `20261118160000_add_demo_bookings` (`DEFC265DEA2CFCCD`)
+- `20261212150000_auth_verification_and_demo_bookings` (`70707D98BC3A119C`)
+- `20261214190000_sms_gateway` (`DF16E2A3EF29561E`)
+- `20261215120000_sms_gateway_production` (`445F033F293F1AC5`)
+- `20261216000000_maygam_complete_product` (`161CA3BFF6C95BFC`)
 
-1. `./gradlew testDebugUnitTest` — runs the same 84 core tests with real JUnit 4.13.2, plus any Android unit tests.
-   Expected: all pass. If a test fails, the output names it.
-2. `./gradlew assembleDebug` — the first real compile of the Android code. **Expect a few errors on the first build** (see
-   "Compile risks"). An APK exists only after this succeeds.
-3. On a device: the manual checklist below.
+---
 
-No APK exists. This report does not claim one.
+## 4. Remaining Deployment Steps
 
-## Compile risks (Android code, never compiled)
-
-Highest risk first:
-1. `data/GatewaySettings.kt`: the anonymous `AttemptStore` object assigns a captured `var` inside the DataStore `edit` lambda and
-   reads it after. Should compile; a smart-cast or lambda-type issue is possible.
-2. `ui/GatewayScreen.kt`: `when (decision)` with assignment branches (`is Blocked -> notice = if … else …`), `LifecycleEventEffect`,
-   `FilterChip`, `RadioButton`, and `try/finally` inside `scope.launch`.
-3. `service/GatewayService.kt`: `ServiceCompat.startForeground`; `onTimeout(Int, Int)` override on minSdk 26 (API 34+ method;
-   should compile, may raise a lint warning); `stopForeground(Int)`; `catch (e: CancellationException)` ordering.
-4. `sms/SmsSender.kt`: `SmsMessage.calculateLength(CharSequence, Boolean)` returns `IntArray`; `getDefaultSmsSubscriptionId()`.
-5. `api/GatewayApi.kt`: `Response.peekBody`, generic `withRetries` with a suspend lambda.
-6. `data/CredentialStore.kt`: `commit()` return value and `check(ok)`.
-
-## Manual test checklist (on your phone, after a successful build)
-
-1. Install the debug APK. The app opens with status STOPPED and the backend host shown as read-only.
-2. Permissions: deny SEND_SMS once and confirm the explanation; grant it and confirm "Granted".
-3. Test SMS to your own number. Expect the notice `SUBMITTED` and the SMS on your phone. Tap TEST SMS twice quickly: the second
-   tap must be blocked (button disabled while sending, then cooldown message).
-4. Tap TEST SMS within 60 s of a successful send: expect the cooldown message with the remaining seconds.
-5. Confirm the test SMS body contains no OTP and no job data.
-6. Dual SIM: confirm no customer job is sent until a SIM is chosen (requires backend routes).
-7. Airplane mode for 2 minutes with the gateway running: status OFFLINE, no crash. Turn it off: reconnects.
-8. Emergency stop during a running gateway: status STOPPED and no further claims.
-9. Kill the app from recents: the gateway does not restart by itself; START works again.
-10. Revoke from the admin panel (when implemented): next poll shows "revoked" and the credential is cleared.
+1. Deploy `backend/server` + `admin-web` + PostgreSQL via [`render.yaml`](render.yaml) on Render (requires Render account authentication & paid plan approval).
+2. Rebuild Android APK with verified `-PMAYGAM_BACKEND_URL=https://<verified-render-host>/api/v1` and test on an attached Android device with an explicitly authorized recipient.

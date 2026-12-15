@@ -1,65 +1,65 @@
-# PDTechno SMS Gateway (private Android app)
+# Maygam SMS Gateway
 
-Turns **your own phone and SIM** into the SMS sender for the PDTechno backend. The backend creates OTP and SMS jobs;
-this app claims authorized jobs over HTTPS and sends them through the SIM.
+Independent SMS Gateway platform consisting of:
 
-- Package: `com.pdtechno.smsgateway` · Version 1.0.1 (versionCode 2)
-- Private APK only. Not for the Play Store.
-- minSdk 26 (Android 8.0) · compileSdk 35 · targetSdk 35 · AGP 8.7.3 · Kotlin 2.0.21 · Gradle 8.9
-- One universal APK (no native code).
+1. **Maygam Backend & Public REST API (`backend/server/`)**: Node.js, TypeScript, Express, Prisma ORM, PostgreSQL.
+2. **Maygam Web Admin Console (`admin-web/`)**: React + TypeScript integrated SPA served directly by the Maygam backend (11 operational views + Admin Login, White & Blue Theme B).
+3. **Maygam Android App (`android/maygam-sms-gateway/`)**: Native Kotlin + Jetpack Compose + Material 3 (`com.maygam.smsgateway`, White & Blue Navigation Drawer Theme B) delivering authorized SMS via physical phone SIM hardware.
 
-## Honest status
+**Maygam SMS Gateway** is strictly independent from PDTechno or any external client business. Client websites integrate exclusively via HTTPS REST calls using `Authorization: Bearer MAYGAM_API_KEY` and never connect directly to an Android phone.
 
-Latest audit: FINAL_AUDIT_REPORT.md. Build status: **BLOCKED in the sandbox** (no Gradle/Android SDK access). Installation: APK_INSTALLATION_GUIDE.md.
+---
 
+## Repository Structure
 
-| Item | Status |
-|---|---|
-| Pure safety logic (`core` package) | Compiled with Kotlin 2.0.21 and **84 unit tests run and passed** (see TEST_REPORT.md; Gradle unit tests not yet run) |
-| Android app (service, UI, SMS, Keystore, HTTP) | Written, **not compiled**: no Android SDK in the build sandbox |
-| Gradle wrapper | Present (wrapper jar and script from Gradle v8.9.0 source). Not executed: distribution download blocked here |
-| APK | **Not built.** Build it yourself (APK_BUILD_GUIDE.md) |
-| Backend gateway routes | **Not implemented.** Proposed in API_CONTRACT.md and BACKEND_INTEGRATION.md |
-
-## Project layout
-
-```
-app/src/main/java/com/pdtechno/smsgateway/
-  core/         Pure Kotlin, no Android imports, fully unit-tested:
-                SendPolicy (send decision order), SmsSegments (GSM-7/UCS-2 segments), SmsValidation,
-                BackendPolicy (approved host only), PendingQueue (bounded, corruption-tolerant),
-                AttemptLog (never re-send), DailyCounter, Backoff, Errors/HttpRetryPolicy, Redact, Models
-  api/          GatewayApi: HTTPS client, fixed host, no redirects, bounded retries for result reports
-  data/         CredentialStore (Keystore-encrypted token), SettingsRepository (DataStore)
-  sms/          SimInfo (SIM list, default-SMS hint), SmsSender (SmsManager + send callback)
-  service/      GatewayService (foreground service loop), GatewayState (in-memory UI state)
-  ui/           MainActivity, Compose screen, theme
-app/src/test/   Unit tests for core/
-docs/           FCM_WAKEUP_EVALUATION.md
+```text
+maygams-sms-gateway/
+├── admin-web/                  # Integrated React + TypeScript Admin Panel (builds to backend/server/public/admin)
+├── android/
+│   └── maygam-sms-gateway/     # Native Android app (com.maygam.smsgateway)
+├── backend/
+│   └── server/                 # Independent Express + Prisma + PostgreSQL SMS Gateway API
+├── docs/
+│   └── PUBLIC_REST_API.md      # Client integration manual (cURL, JavaScript, PHP & Webhooks)
+├── .github/
+│   └── workflows/              # Root CI workflow (android-build.yml)
+├── render.yaml                 # Render Blueprint (maygam-sms-gateway + maygam-sms-gateway-db)
+├── .gitignore                  # Secret, build cache, APK & local-only archive exclusions
+├── README.md
+└── TEST_REPORT.md
 ```
 
-## How a job is handled (in order)
+---
 
-1. Backend leases a job to this device (`GET /sms-gateway/jobs/next`).
-2. `SendPolicy` checks, in order: expiry → previously attempted on this device → recipient and single-segment message →
-   SMS permission → SIM selection → daily limit. The first failure is reported and nothing is sent.
-3. Report `SENDING` to the backend. If that report fails, nothing was sent.
-4. Re-check expiry (it can pass during the network call).
-5. Record the attempt locally **before** `SmsManager` is called (write-ahead).
-6. Hand the SMS to the carrier and wait for the callback. Report `SUBMITTED`, `FAILED`, or `UNKNOWN` (no callback in 60 s).
-7. If the report cannot be sent, it is queued locally (bounded to 500) and flushed on the next heartbeat.
+## Key Capabilities
 
-An `UNKNOWN` send is **never** retried by the device. A job the device has already attempted is never sent again, even if
-the backend re-leases it.
+- **Direct Connect Pairing + Manual Codes**: App-initiated pairing sessions (`POST /api/v1/sms-gateway/pairing-sessions`) approved in Web Admin Console (`POST /api/v1/admin/sms-gateway/pairing-codes/:id/approve`) with QR code display and Android Keystore AES-256-GCM device credential storage.
+- **Reliable Queue & Duplicate Prevention**: Atomic PostgreSQL `FOR UPDATE SKIP LOCKED` job leases, deterministic client `Idempotency-Key` support, write-ahead Room + DataStore attempt recording on Android, and `UNKNOWN` timeout states that are never auto-resent.
+- **Multi-part SMS & Delivery Receipts**: Carrier GSM-7 / UCS-2 segmentation via `SmsManager.divideMessage` + separate `SENT_TO_MODEM` and `DELIVERED` carrier receipts.
+- **Public Client REST API**: `POST /api/v1/sms/send`, `GET /api/v1/sms/status/:jobId`, `GET /api/v1/sms/history`, `GET /api/v1/devices`, `POST /api/v1/webhooks` with scoped `ApiClient` quotas, per-minute rate limits, and HMAC-SHA256 webhook signatures.
 
-## Important limits
+See [`docs/PUBLIC_REST_API.md`](docs/PUBLIC_REST_API.md) for cURL, JavaScript, and PHP examples.
 
-- **SUBMITTED means the carrier accepted the SMS.** It does not mean the recipient received it.
-- Nothing is sent while the phone is offline, has no SIM, or the app process is stopped.
-- **Not 24/7.** A foreground service on Android 15 has a 6-hour-per-24-hour budget, and battery optimization can pause the app.
-  See docs/FCM_WAKEUP_EVALUATION.md. Exempt the app from battery optimization in phone settings.
-- After a reboot or a process kill the gateway stays stopped until you tap START.
-- SMS history is in memory only and clears when the app closes.
-- Dual SIM: the gateway refuses to send until you choose a SIM. It never guesses.
+---
 
-See CHANGE_REPORT.md for what changed in this stage, TEST_REPORT.md for what was executed, SECURITY.md for the threat model.
+## Local Setup & Verification
+
+```powershell
+# 1. Backend
+cd backend/server
+npx prisma validate
+npx prisma migrate deploy
+npm run build
+npm test
+
+# 2. Integrated Web Admin Console
+cd ../../admin-web
+npm test
+npm run build
+
+# 3. Android App Unit Tests & Debug APK
+cd ../android/maygam-sms-gateway
+.\gradlew.bat testDebugUnitTest lintDebug assembleDebug
+```
+
+> **Production URL Configuration:** Pass `-PMAYGAM_BACKEND_URL=https://<your-verified-maygam-host>/api/v1` (or set `MAYGAM_BACKEND_URL` in environment or gitignored `local.properties`) when building the APK. Unconfigured builds safely display **Backend not configured** and refuse network calls.

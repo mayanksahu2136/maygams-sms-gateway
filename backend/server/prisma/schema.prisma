@@ -1,0 +1,639 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum AdminRole {
+  OWNER
+  SALES
+  SUPPORT
+}
+
+enum ProductType {
+  erp
+  app
+  website
+  automation
+  service
+  other
+}
+
+enum DemoMode {
+  instant
+  on_request
+  coming_soon
+}
+
+enum ProductStatus {
+  live
+  beta
+  sample
+  coming_soon
+}
+
+enum MediaKind {
+  screenshot
+  logo
+  video
+  banner
+}
+
+enum DeviceType {
+  desktop
+  mobile
+  tablet
+}
+
+enum DemoStatus {
+  NEW
+  IN_PROGRESS
+  READY
+  ACTIVE
+  EXPIRED
+  CONVERTED
+  LOST
+  CANCELLED
+}
+
+enum PurchaseStatus {
+  NEW
+  QUOTED
+  INVOICED
+  PAID
+  CANCELLED
+}
+
+enum ContactStatus {
+  NEW
+  READ
+  REPLIED
+  ARCHIVED
+}
+
+enum QuoteStatus {
+  NEW
+  IN_REVIEW
+  PROPOSAL_SENT
+  CLOSED
+}
+
+enum ReminderKind {
+  EXPIRING_IN_2_DAYS
+  EXPIRING_TODAY
+  EXPIRED_3_DAYS_FOLLOWUP
+}
+
+model AdminUser {
+  id                  String              @id @default(uuid())
+  email               String              @unique
+  passwordHash        String
+  name                String
+  role                AdminRole           @default(OWNER)
+  totpSecret          String?
+  totpEnabled         Boolean             @default(false)
+  failedLoginAttempts Int                 @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  mustChangePassword  Boolean             @default(false)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  assignedDemos       DemoRequest[]       @relation("AssignedAdmin")
+  demoStatusChanges   DemoStatusHistory[] @relation("AdminStatusChanges")
+  auditLogs           AuditLog[]
+
+  @@map("admin_users")
+}
+
+model Category {
+  id          String    @id @default(uuid())
+  slug        String    @unique
+  name        String
+  description String?
+  icon        String?
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  products    Product[]
+
+  @@map("categories")
+}
+
+model Product {
+  id               String            @id @default(uuid())
+  slug             String            @unique
+  name             String
+  type             ProductType       @default(erp)
+  categoryId       String?
+  category         Category?         @relation(fields: [categoryId], references: [id])
+  categoryName     String?
+  tagline          String
+  summary          String?
+  description      String            // Markdown
+  features         String[]          // String array
+  highlights       Json?             // JSON e.g. "Who is it for", "Modules"
+  techStack        String[]          // String array
+  liveUrl          String?
+  demoMode         DemoMode          @default(on_request)
+  demoDurationDays Int               @default(7)
+  embedAllowed     Boolean           @default(false)
+  status           ProductStatus     @default(sample)
+  isSample         Boolean           @default(true)
+  published        Boolean           @default(true)
+  featured         Boolean           @default(false)
+  sortOrder        Int               @default(0)
+  pricingNote      String?
+  priceFrom        Int?              // in paise
+  priceUnit        String?
+  customFormFields Json?             // extra questions for demo form
+  seoTitle         String?
+  seoDescription   String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  media            ProductMedia[]
+  demoRequests     DemoRequest[]
+  purchaseRequests PurchaseRequest[]
+
+  @@map("products")
+}
+
+model ProductMedia {
+  id        String     @id @default(uuid())
+  productId String
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  kind      MediaKind  @default(screenshot)
+  url       String
+  thumbUrl  String?
+  caption   String?
+  device    DeviceType @default(desktop)
+  sortOrder Int        @default(0)
+  createdAt DateTime   @default(now())
+
+  @@map("product_media")
+}
+
+model Customer {
+  id               String            @id @default(uuid())
+  email            String            @unique
+  name             String
+  phone            String?
+  organization     String?
+  passwordHash     String?
+  emailVerified    Boolean           @default(false)
+  lastLoginAt      DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  demoRequests     DemoRequest[]
+  demoBookings     DemoBooking[]
+  purchaseRequests PurchaseRequest[]
+  magicTokens      MagicLinkToken[]
+
+  @@index([phone])
+  @@map("customers")
+}
+
+model DemoRequest {
+  id               String              @id @default(uuid())
+  customerId       String
+  customer         Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  productId        String
+  product          Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  status           DemoStatus          @default(NEW)
+  customAnswers    Json?
+  message          String?
+  preferredTime    String?
+  utm              Json?
+  demoUrl          String?             // overrides product.liveUrl
+  demoUsername     String?
+  demoPasswordEnc  String?             // AES-256-GCM encrypted
+  demoNotes        String?
+  readyAt          DateTime?
+  startsAt         DateTime?
+  expiresAt        DateTime?
+  assignedToId     String?
+  assignedTo       AdminUser?          @relation("AssignedAdmin", fields: [assignedToId], references: [id])
+  adminNotes       String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  statusHistory    DemoStatusHistory[]
+  purchaseRequests PurchaseRequest[]
+  reminders        DemoReminder[]
+
+  @@map("demo_requests")
+}
+
+model DemoBooking {
+  id                String      @id @default(uuid())
+  referenceCode     String?     @unique
+  customerId        String
+  customer          Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name              String
+  email             String
+  phone             String
+  serviceInterest   String
+  customRequirement String?
+  preferredDate     DateTime
+  message           String?
+  status            String      @default("PENDING")
+  adminNotes        String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+  @@map("demo_bookings")
+}
+
+model DemoReminder {
+  id            String       @id @default(uuid())
+  demoRequestId String
+  demoRequest   DemoRequest  @relation(fields: [demoRequestId], references: [id], onDelete: Cascade)
+  kind          ReminderKind
+  sentAt        DateTime     @default(now())
+
+  @@unique([demoRequestId, kind])
+  @@map("demo_reminders")
+}
+
+model DemoStatusHistory {
+  id            String      @id @default(uuid())
+  demoRequestId String
+  demoRequest   DemoRequest @relation(fields: [demoRequestId], references: [id], onDelete: Cascade)
+  fromStatus    String
+  toStatus      String
+  byAdminId     String?
+  byAdmin       AdminUser?  @relation("AdminStatusChanges", fields: [byAdminId], references: [id])
+  note          String?
+  createdAt     DateTime    @default(now())
+
+  @@map("demo_status_history")
+}
+
+model PurchaseRequest {
+  id            String         @id @default(uuid())
+  demoRequestId String?
+  demoRequest   DemoRequest?   @relation(fields: [demoRequestId], references: [id])
+  customerId    String
+  customer      Customer       @relation(fields: [customerId], references: [id])
+  productId     String
+  product       Product        @relation(fields: [productId], references: [id])
+  planNote      String?
+  agreedAmount  Int?           // paise
+  status        PurchaseStatus @default(NEW)
+  invoiceUrl    String?
+  paymentLink   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@map("purchase_requests")
+}
+
+model ContactMessage {
+  id        String        @id @default(uuid())
+  name      String
+  email     String
+  phone     String?
+  company   String?
+  message   String
+  source    String?
+  status    ContactStatus @default(NEW)
+  createdAt DateTime      @default(now())
+
+  @@map("contact_messages")
+}
+
+model QuoteRequest {
+  id          String      @id @default(uuid())
+  name        String
+  email       String
+  phone       String?
+  company     String?
+  projectType String?
+  budgetRange String?
+  timeline    String?
+  description String
+  status      QuoteStatus @default(NEW)
+  createdAt   DateTime    @default(now())
+
+  @@map("quote_requests")
+}
+
+model NewsletterSubscriber {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  verified  Boolean  @default(false)
+  active    Boolean  @default(true)
+  token     String?
+  createdAt DateTime @default(now())
+
+  @@map("newsletter_subscribers")
+}
+
+model MagicLinkToken {
+  id          String    @id @default(uuid())
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  email       String?
+  type        String    @default("MAGIC_LINK")
+  tokenHash   String    @unique
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  metadata    Json?
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([email, type])
+  @@index([customerId, type])
+  @@map("magic_link_tokens")
+}
+
+model AuditLog {
+  id        String     @id @default(uuid())
+  adminId   String?
+  admin     AdminUser? @relation(fields: [adminId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime   @default(now())
+
+  @@map("audit_logs")
+}
+
+model SiteSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("site_settings")
+}
+
+model Testimonial {
+  id             String   @id @default(uuid())
+  name           String
+  role           String?
+  organization   String?
+  quote          String
+  rating         Int?
+  verified       Boolean  @default(false)
+  permissionNote String?
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  @@map("testimonials")
+}
+
+model Service {
+  id               String   @id @default(uuid())
+  slug             String   @unique
+  title            String
+  shortDescription String
+  fullDescription  String?
+  category         String
+  iconName         String
+  subServices      String   // JSON Array
+  isPublished      Boolean  @default(true)
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("services")
+}
+
+
+model ApiClient {
+  id               String             @id @default(uuid())
+  name             String
+  description      String?
+  contactEmail     String?
+  status           String             @default("ACTIVE")
+  dailyQuota       Int                @default(1000)
+  monthlyQuota     Int                @default(30000)
+  rateLimitPerMin  Int                @default(60)
+  createdByAdminId String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  apiKeys          SmsGatewayApiKey[]
+  webhooks         Webhook[]
+  jobs             SmsJob[]
+  usageRecords     UsageRecord[]
+
+  @@index([status, createdAt])
+  @@map("api_clients")
+}
+
+model SmsGatewayDevice {
+  id                  String        @id @default(cuid())
+  name                String
+  tokenHash           String        @unique
+  status              String        @default("ACTIVE")
+  appVersion          String?
+  manufacturer        String?
+  model               String?
+  androidVersion      String?
+  simAvailable        Boolean       @default(false)
+  selectedSimSlot     Int?
+  simInfoJson         Json?
+  lastError           String?
+  pairingCodeId       String?
+  lastSeenAt          DateTime?
+  lastHeartbeatAt     DateTime?
+  lastSyncAt          DateTime?
+  credentialRotatedAt DateTime?
+  createdAt           DateTime      @default(now())
+  revokedAt           DateTime?
+  jobs                SmsJob[]
+  events              SmsJobEvent[]
+
+  @@index([status, lastSeenAt])
+  @@map("sms_gateway_devices")
+}
+
+model SmsGatewayPairingCode {
+  id                  String    @id @default(cuid())
+  codeHash            String    @unique
+  mode                String    @default("ADMIN_GENERATED")
+  status              String    @default("PENDING")
+  userCode            String?
+  sessionSecretHash   String?   @unique
+  requestedDeviceName String?
+  manufacturer        String?
+  model               String?
+  androidVersion      String?
+  appVersion          String?
+  label               String?
+  createdByAdminId    String?
+  approvedByAdminId   String?
+  approvedAt          DateTime?
+  usedByDeviceId      String?
+  expiresAt           DateTime
+  usedAt              DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@index([expiresAt, usedAt])
+  @@index([status, expiresAt])
+  @@map("sms_gateway_pairing_codes")
+}
+
+model SmsGatewayApiKey {
+  id               String        @id @default(cuid())
+  clientId         String?
+  client           ApiClient?    @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  name             String
+  keyPrefix        String
+  keyHash          String        @unique
+  scopes           String[]      @default(["sms:write", "sms:read"])
+  status           String        @default("ACTIVE")
+  rateLimitPerMin  Int           @default(60)
+  dailyQuota       Int?
+  monthlyQuota     Int?
+  expiresAt        DateTime?
+  lastUsedAt       DateTime?
+  createdByAdminId String?
+  createdAt        DateTime      @default(now())
+  revokedAt        DateTime?
+  jobs             SmsJob[]
+  usageRecords     UsageRecord[]
+
+  @@index([status, expiresAt])
+  @@index([clientId, status])
+  @@map("sms_gateway_api_keys")
+}
+
+model SmsJob {
+  id                  String            @id @default(cuid())
+  purpose             String            @default("OTP")
+  toNumber            String
+  bodyEncrypted       String
+  status              String            @default("PENDING")
+  reason              String?
+  senderLabel         String?
+  segmentCount        Int               @default(1)
+  simSlotUsed         Int?
+  deviceId            String?
+  device              SmsGatewayDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  clientId            String?
+  client              ApiClient?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  apiKeyId            String?
+  apiKey              SmsGatewayApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  idempotencyScope    String?
+  idempotencyKey      String?
+  payloadHash         String?
+  maxAttempts         Int               @default(3)
+  nextRetryAt         DateTime?
+  targetDeviceId      String?
+  callbackUrl         String?
+  callbackStatus      String?
+  callbackAttempts    Int               @default(0)
+  callbackLastError   String?
+  callbackDeliveredAt DateTime?
+  leaseExpiresAt      DateTime?
+  expiresAt           DateTime
+  attempts            Int               @default(0)
+  claimedAt           DateTime?
+  sendingAt           DateTime?
+  sentToModemAt       DateTime?
+  submittedAt         DateTime?
+  deliveredAt         DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  events              SmsJobEvent[]
+  webhookDeliveries   WebhookDelivery[]
+
+  @@unique([idempotencyScope, idempotencyKey])
+  @@index([status, expiresAt, createdAt])
+  @@index([status, leaseExpiresAt])
+  @@index([status, nextRetryAt, expiresAt, createdAt])
+  @@index([deviceId, status])
+  @@index([apiKeyId, createdAt])
+  @@index([clientId, createdAt])
+  @@index([createdAt])
+  @@map("sms_gateway_jobs")
+}
+
+model SmsJobEvent {
+  id         String            @id @default(cuid())
+  jobId      String
+  job        SmsJob            @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  deviceId   String?
+  device     SmsGatewayDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  fromStatus String?
+  toStatus   String
+  reason     String?
+  actorType  String
+  createdAt  DateTime          @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([createdAt])
+  @@map("sms_gateway_job_events")
+}
+
+model Webhook {
+  id               String            @id @default(uuid())
+  clientId         String?
+  client           ApiClient?        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name             String
+  url              String
+  secretEnc        String?
+  secretHint       String?
+  events           String[]          @default(["sms.sent_to_modem", "sms.delivered", "sms.failed", "sms.unknown", "sms.expired"])
+  isActive         Boolean           @default(true)
+  createdByAdminId String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  deliveries       WebhookDelivery[]
+
+  @@index([clientId, isActive])
+  @@map("webhooks")
+}
+
+model WebhookDelivery {
+  id          String    @id @default(uuid())
+  webhookId   String?
+  webhook     Webhook?  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  jobId       String?
+  job         SmsJob?   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  event       String
+  targetUrl   String
+  status      String    @default("PENDING")
+  httpStatus  Int?
+  attempts    Int       @default(0)
+  lastError   String?
+  deliveredAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([webhookId, createdAt])
+  @@index([jobId, createdAt])
+  @@index([status, createdAt])
+  @@map("webhook_deliveries")
+}
+
+model UsageRecord {
+  id           String            @id @default(uuid())
+  clientId     String?
+  client       ApiClient?        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  apiKeyId     String?
+  apiKey       SmsGatewayApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+  dateKey      String
+  monthKey     String
+  apiRequests  Int               @default(0)
+  smsQueued    Int               @default(0)
+  smsSent      Int               @default(0)
+  smsDelivered Int               @default(0)
+  smsFailed    Int               @default(0)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@unique([apiKeyId, dateKey])
+  @@index([clientId, dateKey])
+  @@index([monthKey])
+  @@map("usage_records")
+}
