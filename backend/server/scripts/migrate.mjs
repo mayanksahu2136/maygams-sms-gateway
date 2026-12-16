@@ -1,13 +1,20 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { ensurePrismaEnv, serverRoot } from './prisma-env.mjs';
 
-const prismaEntry = path.resolve(process.cwd(), 'node_modules', 'prisma', 'build', 'index.js');
+ensurePrismaEnv({ allowBuildPlaceholder: false });
+
+const prismaEntry = path.join(serverRoot, 'node_modules', 'prisma', 'build', 'index.js');
 const maxAttempts = 4;
 
 for (let attempt = 1; attempt <= maxAttempts; attempt++) {
   try {
     console.log(`[Startup Migrate] Running prisma migrate deploy (attempt ${attempt}/${maxAttempts})...`);
-    execFileSync(process.execPath, [prismaEntry, 'migrate', 'deploy'], { stdio: 'inherit' });
+    execFileSync(process.execPath, [prismaEntry, 'migrate', 'deploy'], {
+      cwd: serverRoot,
+      env: process.env,
+      stdio: 'inherit'
+    });
     console.log('[Startup Migrate] Migrations applied successfully.');
     process.exit(0);
   } catch (err) {

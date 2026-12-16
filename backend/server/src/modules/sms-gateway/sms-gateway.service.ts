@@ -23,6 +23,17 @@ import {
   validateCallbackUrl
 } from './sms-gateway.validation.js';
 
+// Interactive transactions over cloud Postgres (e.g. Neon) need margin for WAN RTT and wake-up latency.
+export const GATEWAY_TX_OPTIONS = {
+  maxWait: 10_000,
+  timeout: 15_000
+} as const;
+
+export const GATEWAY_BATCH_TX_OPTIONS = {
+  maxWait: 10_000,
+  timeout: 20_000
+} as const;
+
 export type SmsJobStatus =
   | 'PENDING'
   | 'CLAIMED'
@@ -465,7 +476,7 @@ export async function completeDirectConnectSession(sessionId: string, sessionSec
       status: 'APPROVED' as const,
       device
     };
-  });
+  }, GATEWAY_TX_OPTIONS);
 
   if (!outcome.approved) {
     return outcome;
@@ -565,7 +576,7 @@ export async function pairDevice(input: {
         pairingCodeId: pairing.id
       }
     });
-  });
+  }, GATEWAY_TX_OPTIONS);
 
   await recordAdminAudit({
     action: 'SMS_GATEWAY_DEVICE_PAIRED',
@@ -667,6 +678,7 @@ export async function sweepExpiredAndStaleJobsInTx(
     timedOutSending: 0,
     callbackJobIds: []
   };
+  const eventsToCreate: Prisma.SmsJobEventCreateManyInput[] = [];
 
   const expiredPendingRows = await tx.$queryRaw<
     Array<{ id: string; callbackUrl: string | null; clientId: string | null; apiKeyId: string | null }>
@@ -693,14 +705,12 @@ export async function sweepExpiredAndStaleJobsInTx(
   );
   summary.expiredPending = expiredPendingRows.length;
   for (const row of expiredPendingRows) {
-    await tx.smsJobEvent.create({
-      data: {
-        jobId: row.id,
-        fromStatus: 'PENDING',
-        toStatus: 'EXPIRED',
-        reason: 'JOB_EXPIRED',
-        actorType: 'SYSTEM'
-      }
+    eventsToCreate.push({
+      jobId: row.id,
+      fromStatus: 'PENDING',
+      toStatus: 'EXPIRED',
+      reason: 'JOB_EXPIRED',
+      actorType: 'SYSTEM'
     });
     summary.callbackJobIds.push(row.id);
   }
@@ -731,15 +741,13 @@ export async function sweepExpiredAndStaleJobsInTx(
   );
   summary.expiredClaimed = expiredClaimedRows.length;
   for (const row of expiredClaimedRows) {
-    await tx.smsJobEvent.create({
-      data: {
-        jobId: row.id,
-        deviceId: row.deviceId,
-        fromStatus: 'CLAIMED',
-        toStatus: 'EXPIRED',
-        reason: 'JOB_EXPIRED',
-        actorType: 'SYSTEM'
-      }
+    eventsToCreate.push({
+      jobId: row.id,
+      deviceId: row.deviceId,
+      fromStatus: 'CLAIMED',
+      toStatus: 'EXPIRED',
+      reason: 'JOB_EXPIRED',
+      actorType: 'SYSTEM'
     });
     summary.callbackJobIds.push(row.id);
   }
@@ -773,15 +781,13 @@ export async function sweepExpiredAndStaleJobsInTx(
   );
   summary.maxAttemptsFailed = maxAttemptsRows.length;
   for (const row of maxAttemptsRows) {
-    await tx.smsJobEvent.create({
-      data: {
-        jobId: row.id,
-        deviceId: row.deviceId,
-        fromStatus: 'CLAIMED',
-        toStatus: 'FAILED',
-        reason: 'MAX_ATTEMPTS_EXCEEDED',
-        actorType: 'SYSTEM'
-      }
+    eventsToCreate.push({
+      jobId: row.id,
+      deviceId: row.deviceId,
+      fromStatus: 'CLAIMED',
+      toStatus: 'FAILED',
+      reason: 'MAX_ATTEMPTS_EXCEEDED',
+      actorType: 'SYSTEM'
     });
     summary.callbackJobIds.push(row.id);
   }
@@ -811,15 +817,13 @@ export async function sweepExpiredAndStaleJobsInTx(
   );
   summary.requeuedClaimed = requeuedRows.length;
   for (const row of requeuedRows) {
-    await tx.smsJobEvent.create({
-      data: {
-        jobId: row.id,
-        deviceId: row.previousDeviceId,
-        fromStatus: 'CLAIMED',
-        toStatus: 'PENDING',
-        reason: 'LEASE_EXPIRED_REQUEUED',
-        actorType: 'SYSTEM'
-      }
+    eventsToCreate.push({
+      jobId: row.id,
+      deviceId: row.previousDeviceId,
+      fromStatus: 'CLAIMED',
+      toStatus: 'PENDING',
+      reason: 'LEASE_EXPIRED_REQUEUED',
+      actorType: 'SYSTEM'
     });
   }
 
@@ -849,24 +853,29 @@ export async function sweepExpiredAndStaleJobsInTx(
   );
   summary.timedOutSending = timedOutSendingRows.length;
   for (const row of timedOutSendingRows) {
-    await tx.smsJobEvent.create({
-      data: {
-        jobId: row.id,
-        deviceId: row.deviceId,
-        fromStatus: 'SENDING',
-        toStatus: 'UNKNOWN',
-        reason: 'SEND_RESULT_TIMEOUT',
-        actorType: 'SYSTEM'
-      }
+    eventsToCreate.push({
+      jobId: row.id,
+      deviceId: row.deviceId,
+      fromStatus: 'SENDING',
+      toStatus: 'UNKNOWN',
+      reason: 'SEND_RESULT_TIMEOUT',
+      actorType: 'SYSTEM'
     });
     summary.callbackJobIds.push(row.id);
+  }
+
+  if (eventsToCreate.length > 0) {
+    await tx.smsJobEvent.createMany({ data: eventsToCreate });
   }
 
   return summary;
 }
 
 export async function sweepSmsJobs(): Promise<SweepSummary> {
-  const summary = await prisma.$transaction((tx) => sweepExpiredAndStaleJobsInTx(tx));
+  const summary = await prisma.$transaction(
+    (tx) => sweepExpiredAndStaleJobsInTx(tx),
+    GATEWAY_BATCH_TX_OPTIONS
+  );
   for (const jobId of summary.callbackJobIds) {
     scheduleWebhookCallback(jobId);
   }
@@ -937,7 +946,7 @@ export async function claimNextJob(device: AuthenticatedDevice) {
     }
 
     return { claimedRow: rows[0] ?? null, sweepSummary: sweep };
-  });
+  }, GATEWAY_BATCH_TX_OPTIONS);
 
   for (const jobId of sweepSummary.callbackJobIds) {
     scheduleWebhookCallback(jobId);
@@ -975,7 +984,7 @@ export async function claimNextJob(device: AuthenticatedDevice) {
             }
           });
         }
-      })
+      }, GATEWAY_TX_OPTIONS)
       .catch(() => {});
     throw new SmsGatewayError(
       500,
@@ -1098,7 +1107,7 @@ export async function reportJobResult(
         toStatus: normalizedStatus
       }
     };
-  });
+  }, GATEWAY_TX_OPTIONS);
 
   if (outcome.jobMeta) {
     const s = outcome.jobMeta.toStatus;
@@ -1123,19 +1132,74 @@ export async function revokeDevice(
   opts: { actorType: 'DEVICE' | 'ADMIN'; adminId?: string }
 ) {
   const result = await prisma.$transaction(async (tx) => {
-    const existing = await tx.smsGatewayDevice.findUnique({ where: { id: deviceId } });
+    const existing = await tx.smsGatewayDevice.findUnique({
+      where: { id: deviceId },
+      select: { id: true, status: true }
+    });
     if (!existing) {
       throw new SmsGatewayError(404, 'DEVICE_NOT_FOUND', 'Device was not found.');
     }
 
     const now = new Date();
-    const expiredClaimed = await tx.smsJob.findMany({
-      where: { deviceId, status: 'CLAIMED', expiresAt: { lte: now } },
-      select: { id: true, callbackUrl: true }
-    });
-    if (expiredClaimed.length > 0) {
+    // Lock all in-flight jobs for this device in deterministic order to avoid sequential scans and races.
+    const activeJobs = await tx.$queryRaw<
+      Array<{ id: string; status: string; expiresAt: Date }>
+    >(
+      Prisma.sql`
+        SELECT "id", "status", "expiresAt"
+        FROM "sms_gateway_jobs"
+        WHERE "deviceId" = ${deviceId}
+          AND "status" IN ('CLAIMED', 'SENDING')
+        ORDER BY "id" ASC
+        FOR UPDATE
+      `
+    );
+
+    const expiredClaimedIds: string[] = [];
+    const validClaimedIds: string[] = [];
+    const sendingIds: string[] = [];
+    const eventsToCreate: Prisma.SmsJobEventCreateManyInput[] = [];
+
+    for (const job of activeJobs) {
+      if (job.status === 'CLAIMED') {
+        const expiresAt = job.expiresAt instanceof Date ? job.expiresAt : new Date(job.expiresAt);
+        if (expiresAt <= now) {
+          expiredClaimedIds.push(job.id);
+          eventsToCreate.push({
+            jobId: job.id,
+            deviceId,
+            fromStatus: 'CLAIMED',
+            toStatus: 'EXPIRED',
+            reason: 'JOB_EXPIRED',
+            actorType: opts.actorType
+          });
+        } else {
+          validClaimedIds.push(job.id);
+          eventsToCreate.push({
+            jobId: job.id,
+            deviceId,
+            fromStatus: 'CLAIMED',
+            toStatus: 'PENDING',
+            reason: 'DEVICE_REVOKED',
+            actorType: opts.actorType
+          });
+        }
+      } else if (job.status === 'SENDING') {
+        sendingIds.push(job.id);
+        eventsToCreate.push({
+          jobId: job.id,
+          deviceId,
+          fromStatus: 'SENDING',
+          toStatus: 'UNKNOWN',
+          reason: 'DEVICE_REVOKED',
+          actorType: opts.actorType
+        });
+      }
+    }
+
+    if (expiredClaimedIds.length > 0) {
       await tx.smsJob.updateMany({
-        where: { id: { in: expiredClaimed.map((j) => j.id) } },
+        where: { id: { in: expiredClaimedIds } },
         data: {
           status: 'EXPIRED',
           reason: 'JOB_EXPIRED',
@@ -1144,50 +1208,18 @@ export async function revokeDevice(
           completedAt: now
         }
       });
-      for (const j of expiredClaimed) {
-        await tx.smsJobEvent.create({
-          data: {
-            jobId: j.id,
-            deviceId,
-            fromStatus: 'CLAIMED',
-            toStatus: 'EXPIRED',
-            reason: 'JOB_EXPIRED',
-            actorType: opts.actorType
-          }
-        });
-      }
     }
 
-    const validClaimed = await tx.smsJob.findMany({
-      where: { deviceId, status: 'CLAIMED', expiresAt: { gt: now } },
-      select: { id: true }
-    });
-    if (validClaimed.length > 0) {
+    if (validClaimedIds.length > 0) {
       await tx.smsJob.updateMany({
-        where: { id: { in: validClaimed.map((j) => j.id) } },
+        where: { id: { in: validClaimedIds } },
         data: { status: 'PENDING', deviceId: null, leaseExpiresAt: null, nextRetryAt: now }
       });
-      for (const j of validClaimed) {
-        await tx.smsJobEvent.create({
-          data: {
-            jobId: j.id,
-            deviceId,
-            fromStatus: 'CLAIMED',
-            toStatus: 'PENDING',
-            reason: 'DEVICE_REVOKED',
-            actorType: opts.actorType
-          }
-        });
-      }
     }
 
-    const sendingJobs = await tx.smsJob.findMany({
-      where: { deviceId, status: 'SENDING' },
-      select: { id: true, callbackUrl: true }
-    });
-    if (sendingJobs.length > 0) {
+    if (sendingIds.length > 0) {
       await tx.smsJob.updateMany({
-        where: { id: { in: sendingJobs.map((j) => j.id) } },
+        where: { id: { in: sendingIds } },
         data: {
           status: 'UNKNOWN',
           bodyEncrypted: '',
@@ -1196,18 +1228,10 @@ export async function revokeDevice(
           completedAt: now
         }
       });
-      for (const j of sendingJobs) {
-        await tx.smsJobEvent.create({
-          data: {
-            jobId: j.id,
-            deviceId,
-            fromStatus: 'SENDING',
-            toStatus: 'UNKNOWN',
-            reason: 'DEVICE_REVOKED',
-            actorType: opts.actorType
-          }
-        });
-      }
+    }
+
+    if (eventsToCreate.length > 0) {
+      await tx.smsJobEvent.createMany({ data: eventsToCreate });
     }
 
     if (existing.status === 'ACTIVE') {
@@ -1218,9 +1242,9 @@ export async function revokeDevice(
     }
 
     return {
-      callbackJobIds: [...expiredClaimed.map((j) => j.id), ...sendingJobs.map((j) => j.id)]
+      callbackJobIds: [...expiredClaimedIds, ...sendingIds]
     };
-  });
+  }, GATEWAY_BATCH_TX_OPTIONS);
 
   for (const jobId of result.callbackJobIds) {
     scheduleWebhookCallback(jobId);
@@ -1621,7 +1645,7 @@ export async function createSmsJob(input: CreateSmsJobInput) {
         }
       });
       return job;
-    });
+    }, GATEWAY_TX_OPTIONS);
 
     if (input.apiKeyId) {
       void recordUsageCounters({
@@ -1775,7 +1799,7 @@ export async function cancelSmsJobForProducer(jobId: string, apiKeyId: string) {
     });
 
     return { alreadyCancelled: false, callbackUrl: job.callbackUrl };
-  });
+  }, GATEWAY_TX_OPTIONS);
 
   if (cancelled.callbackUrl) {
     scheduleWebhookCallback(jobId);

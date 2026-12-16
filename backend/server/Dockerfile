@@ -7,6 +7,7 @@ RUN apk add --no-cache openssl
 COPY package*.json ./
 COPY tsconfig.json ./
 COPY prisma ./prisma/
+COPY scripts ./scripts/
 
 RUN npm ci
 
@@ -25,6 +26,7 @@ RUN apk add --no-cache openssl
 
 COPY package*.json ./
 COPY prisma ./prisma/
+COPY scripts ./scripts/
 
 # Install production-only dependencies without running dev-only postinstall (`prisma generate`),
 # then copy the pre-generated Prisma Client artifacts and compiled build from builder.

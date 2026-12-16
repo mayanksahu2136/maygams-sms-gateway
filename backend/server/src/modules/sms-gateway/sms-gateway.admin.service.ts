@@ -13,6 +13,7 @@ import {
   validateCallbackUrl
 } from './sms-gateway.validation.js';
 import {
+  GATEWAY_TX_OPTIONS,
   normalizeStatusFilter,
   recordAdminAudit,
   scheduleWebhookCallback,
@@ -249,7 +250,7 @@ export async function cancelJobForAdmin(jobId: string, adminId?: string) {
       }
     });
     return { callbackUrl: job.callbackUrl };
-  });
+  }, GATEWAY_TX_OPTIONS);
 
   if (cancelled.callbackUrl) {
     scheduleWebhookCallback(jobId);

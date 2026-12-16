@@ -1,12 +1,11 @@
-import dotenv from 'dotenv';
+import fs from 'fs';
 import path from 'path';
+import dotenv from 'dotenv';
 import crypto from 'crypto';
 import { z } from 'zod';
 
-// Load environment variables from cwd and backend/server/.env if invoked from monorepo root
-dotenv.config();
-dotenv.config({ path: path.resolve(process.cwd(), 'backend', 'server', '.env') });
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+const serverRoot = path.resolve(__dirname, '..', '..');
+const repoRoot = path.resolve(serverRoot, '..', '..');
 
 const isRunningTests =
   process.env.NODE_ENV === 'test' ||
@@ -14,6 +13,48 @@ const isRunningTests =
 if (isRunningTests) {
   process.env.NODE_ENV = 'test';
 }
+
+// Load environment files in priority order without overriding explicit shell variables.
+// Tests skip .env.local so local test runs never wipe a configured Neon branch.
+const envFileCandidates = isRunningTests
+  ? [
+      path.join(serverRoot, '.env.test.local'),
+      path.join(serverRoot, '.env.test'),
+      path.join(serverRoot, '.env'),
+      path.join(repoRoot, '.env.test.local'),
+      path.join(repoRoot, '.env.test'),
+      path.join(repoRoot, '.env')
+    ]
+  : [
+      path.join(serverRoot, '.env.local'),
+      path.join(serverRoot, '.env'),
+      path.join(repoRoot, '.env.local'),
+      path.join(repoRoot, '.env')
+    ];
+
+for (const filePath of envFileCandidates) {
+  if (fs.existsSync(filePath)) {
+    dotenv.config({ path: filePath, override: false });
+  }
+}
+
+export function deriveUnpooledDatabaseUrl(rawUrl: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.includes('-pooler.')) {
+      parsed.hostname = parsed.hostname.replace(/-pooler\./, '.');
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+if (process.env.DATABASE_URL?.trim() && !process.env.DATABASE_URL_UNPOOLED?.trim()) {
+  process.env.DATABASE_URL_UNPOOLED = deriveUnpooledDatabaseUrl(process.env.DATABASE_URL.trim());
+}
+
 const nodeEnv = isRunningTests ? 'test' : process.env.NODE_ENV || 'development';
 const isDev = nodeEnv === 'development';
 const isTest = nodeEnv === 'test';
@@ -127,6 +168,10 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .default('postgresql://postgres:postgres@localhost:5432/maygam_sms_gateway?schema=public'),
+  DATABASE_URL_UNPOOLED: z
+    .string()
+    .optional()
+    .default(''),
   ALLOW_MEMORY_DB: z
     .string()
     .default('false')

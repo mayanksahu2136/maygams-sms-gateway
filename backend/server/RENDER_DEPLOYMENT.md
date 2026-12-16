@@ -1,6 +1,6 @@
-# Render Deployment Checklist — Independent Maygam SMS Gateway (FREE Tier Only)
+# Render Deployment Checklist — Independent Maygam SMS Gateway (FREE Tier + Neon Postgres)
 
-This service is strictly independent from any separate client/website project and is configured in [`render.yaml`](../../render.yaml) for **\$0/month Render Free resources only**. Never add a billing method, paid add-on, or paid upgrade without explicit owner authorization.
+This service is strictly independent from any separate client/website project and is configured in [`render.yaml`](../../render.yaml) for **\$0/month Render Free Web Service** connected to your independent **Neon Lakebase PostgreSQL** project (`\$0/month` Free tier). Never add a billing method, paid add-on, or paid upgrade without explicit owner authorization.
 
 ---
 
@@ -9,7 +9,7 @@ This service is strictly independent from any separate client/website project an
 - **Node.js Engine**: `>=20.3.0` (configured in [`package.json`](package.json))
 - **Root Directory**: `backend/server` ([`render.yaml`](../../render.yaml) sets `rootDir: backend/server`)
 - **Web Service Plan**: `free` (**\$0/month** — zero paid web tier)
-- **PostgreSQL Plan**: `free` (**\$0/month**, 1 GB cap, 30-day lifecycle — zero paid database tier)
+- **PostgreSQL Database**: External **Neon PostgreSQL** (`\$0/month` Free tier; no Render-managed expiring DB provisioned in `render.yaml`)
 - **Build Command**:
   ```bash
   npm --prefix ../../admin-web ci --include=dev && npm --prefix ../../admin-web run build && npm ci --include=dev && npm run build
@@ -18,44 +18,40 @@ This service is strictly independent from any separate client/website project an
   ```bash
   npm run start:migrate
   ```
-  *(Render Free Web Services do not support `preDeployCommand`, so `npm run start:migrate` runs retry-tolerant `scripts/migrate.mjs` -> `prisma migrate deploy` and then launches `node dist/index.js`, followed immediately by a startup lease/expiry sweep.)*
+  *(Render Free Web Services do not support `preDeployCommand`, so `npm run start:migrate` runs retry-tolerant `scripts/migrate.mjs` -> `prisma migrate deploy` using `DATABASE_URL_UNPOOLED` and then launches `node dist/index.js` using pooled `DATABASE_URL`, followed immediately by a startup lease/expiry sweep.)*
 - **Health Check Path**: `/api/v1/ready` (liveness alternative: `/api/v1/health`)
 
 ---
 
-## 2. Important Render Free Tier Limitations & Resilience
+## 2. Neon PostgreSQL & Free Tier Resilience
 
-1. **15-Minute Sleep & ~60s Cold Start**:
-   - Render Free Web Services sleep after 15 minutes of zero inbound traffic and take roughly 45–75 seconds to wake up on the next request.
-   - `db.service.ts` and `scripts/migrate.mjs` automatically retry transient PostgreSQL startup connections on wake-up.
+1. **Pooled vs. Direct Connections (`prisma/schema.prisma`)**:
+   - `DATABASE_URL`: Neon **pooled** (`-pooler`) PostgreSQL connection string (`?sslmode=require&channel_binding=require`) used by Prisma Client at application runtime.
+   - `DATABASE_URL_UNPOOLED`: Neon **direct (unpooled)** PostgreSQL connection string (`?sslmode=require&channel_binding=require`) configured via `directUrl` for `prisma migrate deploy`.
+2. **Cold-Start Wakeup (Render Free + Neon Scale-to-Zero)**:
+   - Render Free Web Services sleep after 15 minutes without inbound traffic (~45–75s wake-up), and Neon Free computes scale to zero after inactivity (~0.5–2s wake-up).
+   - `db.service.ts` and `scripts/migrate.mjs` automatically retry transient PostgreSQL startup connections with backoff.
    - Android [`GatewayApi.kt`](../../android/maygam-sms-gateway/app/src/main/java/com/maygam/smsgateway/api/GatewayApi.kt) uses a 75s read / 90s call timeout plus jittered exponential backoff and offline `PendingQueue` buffering so cold starts do not cause duplicate SMS sends.
-2. **Free PostgreSQL 1 GB Limit & 30-Day Expiration (Critical)**:
-   - Render Free PostgreSQL databases cap storage at **1 GB**, include **no automated backups**, and **expire 30 days after creation** (followed by a ~14-day grace window before permanent deletion).
-   - **Do NOT store irreplaceable long-term production or customer records in an expiring Free database.** Treat Free Postgres strictly as temporary/testing storage or export before day 30.
-
-### Database Export & Backup Before 30-Day Expiry
-
-Using the **External Database URL** from your Render PostgreSQL dashboard (never commit or print credentials):
+3. **Database Backups & Branch Safety**:
+   - Always take a `pg_dump` or Neon snapshot/branch before major schema changes. Never point test runs at your `production` Neon branch.
 
 ```bash
-# 1. Export plain SQL or custom-format backup before day 30
-pg_dump "<RENDER_EXTERNAL_DATABASE_URL>" --format=custom --no-owner --no-acl -f maygam_backup_$(date +%F).dump
-
-# 2. Restore into a fresh PostgreSQL instance later
-pg_restore --no-owner --no-acl -d "<NEW_POSTGRES_DATABASE_URL>" maygam_backup_YYYY-MM-DD.dump
+# Export custom-format backup from Neon direct URL (never commit or print credentials)
+pg_dump "<NEON_DATABASE_URL_UNPOOLED>" --format=custom --no-owner --no-acl -f maygam_backup_$(date +%F).dump
 ```
 
 ---
 
-## 3. Production Environment Variables Checklist
+## 3. Production Environment Variables Checklist (Render Dashboard)
 
-Generate fresh cryptographic secrets locally (`cd backend/server && npm run generate:secrets`) and configure only in Render's Environment tab:
+Generate fresh cryptographic secrets locally (`cd backend/server && npm run generate:secrets`) and configure these variables in Render's **Environment** tab before deploying:
 
 | Variable | Required | Value / Notes |
 |---|---|---|
 | `NODE_ENV` | Yes | `production` |
 | `ENABLE_PLATFORM_ROUTES` | Yes | `false` |
-| `DATABASE_URL` | Yes | Wired automatically via Blueprint `fromDatabase` (`maygam-sms-gateway-db`) |
+| `DATABASE_URL` | Yes | Neon **pooled** connection URI (`-pooler` host, `?sslmode=require&channel_binding=require`) |
+| `DATABASE_URL_UNPOOLED` | Yes | Neon **direct** (unpooled) connection URI for `prisma migrate deploy` |
 | `SMS_GATEWAY_ENCRYPTION_KEY` | Yes | Fresh 32-byte base64 AES-256-GCM key |
 | `JWT_SECRET` | Yes | Fresh 64-char hex / >= 32-char secret for admin JWT signing |
 | `SMS_GATEWAY_WEBHOOK_SECRET` | Recommended | Fresh 64-char hex secret (>= 16 chars) for HMAC-SHA256 webhook signatures |

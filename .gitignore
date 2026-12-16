@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+.neon
+.neon/
 local.properties
 
 # Dependencies & build outputs
