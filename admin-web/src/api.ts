@@ -3,6 +3,7 @@ import type {
   AnalyticsResponse,
   ApiClientItem,
   ApiKeyItem,
+  ApiKeyScope,
   AuditLogItem,
   GatewayDevice,
   GatewayStats,
@@ -197,7 +198,7 @@ export const adminApi = {
   createApiKey(payload: {
     name: string;
     clientId?: string;
-    scopes: string[];
+    scopes: ApiKeyScope[];
     rateLimitPerMin?: number;
     dailyQuota?: number;
     monthlyQuota?: number;

@@ -278,6 +278,37 @@ async function runSmsGatewayTests() {
     assert.strictEqual(readOnlyKeyRes.status, 201);
     const readOnlyKey = readOnlyKeyRes.data.apiKey as string;
 
+    const fullScopeKeyRes = await apiReq('/api/v1/admin/sms-gateway/api-keys', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminJwt}` },
+      body: {
+        name: 'Canonical Full Scope Key',
+        scopes: ['sms:write', 'sms:read', 'devices:read', 'webhooks:write']
+      }
+    });
+    assert.strictEqual(fullScopeKeyRes.status, 201);
+    assert.deepStrictEqual(fullScopeKeyRes.data.scopes, [
+      'sms:write',
+      'sms:read',
+      'devices:read',
+      'webhooks:write'
+    ]);
+
+    const rejectedSendScopeRes = await apiReq('/api/v1/admin/sms-gateway/api-keys', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminJwt}` },
+      body: {
+        name: 'Invalid Scope Key',
+        scopes: ['sms:send', 'sms:read']
+      }
+    });
+    assert.strictEqual(rejectedSendScopeRes.status, 400);
+    assert.strictEqual(rejectedSendScopeRes.data.error.code, 'INVALID_BODY');
+    assert.ok(
+      String(rejectedSendScopeRes.data.error.message || '').includes('sms:write'),
+      'Expected validation error referencing canonical sms:write scope'
+    );
+
     // List API keys never exposes full raw key or keyHash
     const listKeysRes = await apiReq('/api/v1/admin/sms-gateway/api-keys', {
       headers: { Authorization: `Bearer ${supportJwt}` }

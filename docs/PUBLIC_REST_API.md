@@ -9,7 +9,7 @@ Base URL: https://<your-verified-maygam-host>/api/v1
 Header:   Authorization: Bearer <MAYGAM_API_KEY>
 ```
 
-Available scopes: `sms:send`, `sms:read`, `devices:read`, `webhooks:write`.
+Available scopes: `sms:write`, `sms:read`, `devices:read`, `webhooks:write`.
 
 ## Carrier & SIM Sender Note
 

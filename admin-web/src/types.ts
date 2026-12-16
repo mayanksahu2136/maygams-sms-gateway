@@ -11,6 +11,15 @@ export type AdminPageId =
   | 'profile'
   | 'settings';
 
+export const API_KEY_SCOPES = [
+  'sms:write',
+  'sms:read',
+  'devices:read',
+  'webhooks:write'
+] as const;
+
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
 export interface AdminUser {
   id: string;
   email: string;

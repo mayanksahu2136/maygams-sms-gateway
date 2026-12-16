@@ -3,9 +3,7 @@ import { Copy, Key, Plus, RefreshCw, ShieldOff, Code2 } from 'lucide-react';
 import { adminApi } from '../api';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatDateTime } from '../utils/format';
-import type { ApiClientItem, ApiKeyItem } from '../types';
-
-const AVAILABLE_SCOPES = ['sms:send', 'sms:read', 'devices:read', 'webhooks:write'];
+import { API_KEY_SCOPES, type ApiClientItem, type ApiKeyItem, type ApiKeyScope } from '../types';
 
 export const ApiKeysPage: React.FC = () => {
   const [keys, setKeys] = useState<ApiKeyItem[]>([]);
@@ -14,7 +12,7 @@ export const ApiKeysPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [clientId, setClientId] = useState('');
-  const [scopes, setScopes] = useState<string[]>(['sms:send', 'sms:read', 'devices:read', 'webhooks:write']);
+  const [scopes, setScopes] = useState<ApiKeyScope[]>([...API_KEY_SCOPES]);
   const [dailyQuota, setDailyQuota] = useState('');
   const [rateLimit, setRateLimit] = useState('');
   const [expiresInDays, setExpiresInDays] = useState('');
@@ -43,7 +41,7 @@ export const ApiKeysPage: React.FC = () => {
     void load();
   }, []);
 
-  function toggleScope(scope: string) {
+  function toggleScope(scope: ApiKeyScope) {
     setScopes((prev) =>
       prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]
     );
@@ -203,7 +201,7 @@ const data = await res.json(); // { success: true, job_id, status: "QUEUED" }`}<
           <div className="field">
             <span className="field-label">Permissions (Scopes)</span>
             <div className="row">
-              {AVAILABLE_SCOPES.map((sc) => (
+              {API_KEY_SCOPES.map((sc) => (
                 <label
                   key={sc}
                   className="row"

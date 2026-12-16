@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { ApiError } from '../src/api.ts';
+import { API_KEY_SCOPES } from '../src/types.ts';
 import {
   formatDuration,
   formatStatusBadgeClass,
@@ -36,5 +39,23 @@ describe('Maygam Admin Web Utilities', () => {
     assert.equal(err.status, 401);
     assert.equal(err.code, 'UNAUTHORIZED');
     assert.equal(err.message, 'Admin session required');
+  });
+
+  it('uses canonical API key scopes with sms:write and excludes stale sms:send', () => {
+    assert.deepEqual([...API_KEY_SCOPES], [
+      'sms:write',
+      'sms:read',
+      'devices:read',
+      'webhooks:write'
+    ]);
+    assert.equal(API_KEY_SCOPES.includes('sms:write'), true);
+    assert.equal((API_KEY_SCOPES as readonly string[]).includes('sms:send'), false);
+
+    const apiKeysPageSource = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', 'src', 'pages', 'ApiKeysPage.tsx'),
+      'utf8'
+    );
+    assert.equal(apiKeysPageSource.includes('API_KEY_SCOPES'), true);
+    assert.equal(apiKeysPageSource.includes('sms:send'), false);
   });
 });
